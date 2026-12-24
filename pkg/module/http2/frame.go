@@ -334,6 +334,12 @@ func (fr *Framer) maxHeaderListSize() uint32 {
 	return fr.MaxHeaderListSize
 }
 
+// maxHeaderContinuations limits the number of CONTINUATION frames accepted for
+// a single header block. RFC 9113 section 6.10 allows a peer to send an
+// unbounded number of CONTINUATION frames; bounding both the count and the
+// accumulated header block size prevents CPU/memory exhaustion.
+const maxHeaderContinuations = 128
+
 func (f *Framer) startWrite(ftype FrameType, flags Flags, streamID uint32) {
 	// Write the FrameHeader.
 	f.wbuf = append(f.wbuf[:0],
@@ -1530,9 +1536,16 @@ func (fr *Framer) readMetaFrame(hf *HeadersFrame) (*MetaHeadersFrame, error) {
 	// Lose reference to MetaHeadersFrame:
 	defer hdec.SetEmitFunc(func(hf hpack.HeaderField) {})
 
+	maxHeaderBlockBytes := uint64(fr.maxHeaderListSize()) * 2
+	var headerBlockBytes uint64
+	continuations := 0
 	var hc headersOrContinuation = hf
 	for {
 		frag := hc.HeaderBlockFragment()
+		if uint64(len(frag)) > maxHeaderBlockBytes-headerBlockBytes {
+			return nil, ConnectionError(ErrCodeProtocol)
+		}
+		headerBlockBytes += uint64(len(frag))
 		if _, err := hdec.Write(frag); err != nil {
 			return nil, ConnectionError(ErrCodeCompression)
 		}
@@ -1540,11 +1553,19 @@ func (fr *Framer) readMetaFrame(hf *HeadersFrame) (*MetaHeadersFrame, error) {
 		if hc.HeadersEnded() {
 			break
 		}
-		if f, err := fr.ReadFrame(); err != nil {
+		f, err := fr.ReadFrame()
+		if err != nil {
 			return nil, err
-		} else {
-			hc = f.(*ContinuationFrame) // guaranteed by checkFrameOrder
 		}
+		cf, ok := f.(*ContinuationFrame)
+		if !ok {
+			return nil, ConnectionError(ErrCodeProtocol)
+		}
+		continuations++
+		if continuations > maxHeaderContinuations {
+			return nil, ConnectionError(ErrCodeEnhanceYourCalm)
+		}
+		hc = cf
 	}
 
 	mh.HeadersFrame.headerFragBuf = nil
