@@ -1934,18 +1934,38 @@ func (fr *MFramer) readMetaFrame(ctx context.Context, hf *HeadersFrame, data buf
 	var hc headersOrContinuation = hf
 	frag := make([][]byte, 0, 1)
 	msize := 0
+	maxHeaderBlockBytes := uint64(fr.maxHeaderListSize()) * 2
+	var headerBlockBytes uint64
+	continuations := 0
 	for {
-		frag = append(frag, hc.HeaderBlockFragment())
+		blockFragment := hc.HeaderBlockFragment()
+		if uint64(len(blockFragment)) > maxHeaderBlockBytes-headerBlockBytes {
+			return nil, 0, ConnectionError(ErrCodeProtocol)
+		}
+		headerBlockBytes += uint64(len(blockFragment))
+		frag = append(frag, blockFragment)
 
 		if hc.HeadersEnded() {
 			break
 		}
-		if f, size, err := fr.ReadFrame(ctx, data, off); err != nil {
+		f, size, err := fr.ReadFrame(ctx, data, off)
+		if err != nil {
 			return nil, 0, err
-		} else {
-			msize += size
-			hc = f.(*ContinuationFrame) // guaranteed by checkFrameOrder
 		}
+		cf, ok := f.(*ContinuationFrame)
+		if !ok {
+			return nil, 0, ConnectionError(ErrCodeProtocol)
+		}
+		// Advance past the CONTINUATION frame that was just consumed so the
+		// next iteration reads a different frame instead of re-parsing this
+		// one forever.
+		off += size
+		msize += size
+		continuations++
+		if continuations > maxHeaderContinuations {
+			return nil, 0, ConnectionError(ErrCodeEnhanceYourCalm)
+		}
+		hc = cf
 	}
 
 	var remainSize = fr.maxHeaderListSize()
@@ -2054,6 +2074,8 @@ func (fr *MFramer) ReadFrame(ctx context.Context, data buffer.IoBuffer, off int)
 		}
 	}
 
+	// CONTINUATION frames consumed by readMetaFrame are drained here together
+	// with the HEADERS frame (msize accounts for their total size).
 	if fh.Type != FrameContinuation {
 		data.Drain(size + msize)
 	}
