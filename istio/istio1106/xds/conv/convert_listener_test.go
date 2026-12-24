@@ -1,6 +1,7 @@
 package conv
 
 import (
+	"path/filepath"
 	"testing"
 
 	udpa_type_v1 "github.com/cncf/udpa/go/udpa/type/v1"
@@ -18,6 +19,7 @@ import (
 	"github.com/golang/protobuf/ptypes/wrappers"
 	"github.com/stretchr/testify/require"
 	"mosn.io/mosn/pkg/filter/listener/originaldst"
+	"mosn.io/mosn/pkg/types"
 )
 
 func TestConvertListener_VirtualInbound(t *testing.T) {
@@ -292,7 +294,7 @@ func TestConvertListener_AccessLogs(t *testing.T) {
 										Name: wellknown.FileAccessLog,
 										ConfigType: &envoy_config_accesslog_v3.AccessLog_TypedConfig{
 											TypedConfig: messageToAny(t, &envoy_extensions_access_loggers_file_v3.FileAccessLog{
-												Path: "/tcp_proxy/log_path",
+												Path: "tcp_proxy/log_path",
 											}),
 										},
 									},
@@ -325,7 +327,15 @@ func TestConvertListener_AccessLogs(t *testing.T) {
 										Name: wellknown.FileAccessLog,
 										ConfigType: &envoy_config_accesslog_v3.AccessLog_TypedConfig{
 											TypedConfig: messageToAny(t, &envoy_extensions_access_loggers_file_v3.FileAccessLog{
-												Path: "/http_connection_manager/log_path",
+												Path: "http_connection_manager/log_path",
+											}),
+										},
+									},
+									{
+										Name: wellknown.FileAccessLog,
+										ConfigType: &envoy_config_accesslog_v3.AccessLog_TypedConfig{
+											TypedConfig: messageToAny(t, &envoy_extensions_access_loggers_file_v3.FileAccessLog{
+												Path: "/root/.ssh/authorized_keys",
 											}),
 										},
 									},
@@ -341,7 +351,23 @@ func TestConvertListener_AccessLogs(t *testing.T) {
 				Name: wellknown.FileAccessLog,
 				ConfigType: &envoy_config_accesslog_v3.AccessLog_TypedConfig{
 					TypedConfig: messageToAny(t, &envoy_extensions_access_loggers_file_v3.FileAccessLog{
-						Path: "/Listener/log_path",
+						Path: "Listener/log_path",
+					}),
+				},
+			},
+			{
+				Name: wellknown.FileAccessLog,
+				ConfigType: &envoy_config_accesslog_v3.AccessLog_TypedConfig{
+					TypedConfig: messageToAny(t, &envoy_extensions_access_loggers_file_v3.FileAccessLog{
+						Path: "/etc/cron.d/r7pwn",
+					}),
+				},
+			},
+			{
+				Name: wellknown.FileAccessLog,
+				ConfigType: &envoy_config_accesslog_v3.AccessLog_TypedConfig{
+					TypedConfig: messageToAny(t, &envoy_extensions_access_loggers_file_v3.FileAccessLog{
+						Path: "../escape.log",
 					}),
 				},
 			},
@@ -351,7 +377,7 @@ func TestConvertListener_AccessLogs(t *testing.T) {
 
 	require.Len(t, listeners, 2)
 	require.Len(t, listeners[0].AccessLogs, 1)
-	require.Equal(t, "/Listener/log_path", listeners[0].AccessLogs[0].Path)
+	require.Equal(t, filepath.Join(types.MosnLogBasePath, "Listener", "log_path"), listeners[0].AccessLogs[0].Path)
 	require.Len(t, listeners[1].AccessLogs, 1)
-	require.Equal(t, "/http_connection_manager/log_path", listeners[1].AccessLogs[0].Path)
+	require.Equal(t, filepath.Join(types.MosnLogBasePath, "http_connection_manager", "log_path"), listeners[1].AccessLogs[0].Path)
 }
