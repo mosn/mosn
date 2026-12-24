@@ -193,16 +193,9 @@ func convertAccessLogsFromListener(xdsListener *envoy_config_listener_v3.Listene
 	accessLogs := make([]v2.AccessLog, 0)
 	for _, accConfig := range xdsListener.GetAccessLog() {
 		if accConfig.Name == wellknown.FileAccessLog {
-			als, err := GetAccessLog(accConfig)
-			if err != nil {
-				log.DefaultLogger.Warnf("[convertxds] [accesslog] conversion is fail %s", err)
-				continue
+			if accessLog, ok := convertFileAccessLog(accConfig); ok {
+				accessLogs = append(accessLogs, accessLog)
 			}
-			accessLog := v2.AccessLog{
-				Path:   als.GetPath(),
-				Format: als.GetFormat(),
-			}
-			accessLogs = append(accessLogs, accessLog)
 		}
 	}
 
@@ -229,16 +222,9 @@ func convertAccessLogsFromFilterChain(xdsFilterChain *envoy_config_listener_v3.F
 		if envoyAccesslogs != nil {
 			for _, accConfig := range envoyAccesslogs {
 				if accConfig.Name == wellknown.FileAccessLog {
-					als, err := GetAccessLog(accConfig)
-					if err != nil {
-						log.DefaultLogger.Warnf("[convertxds] [accesslog] conversion is fail %s", err)
-						continue
+					if accessLog, ok := convertFileAccessLog(accConfig); ok {
+						accessLogs = append(accessLogs, accessLog)
 					}
-					accessLog := v2.AccessLog{
-						Path:   als.GetPath(),
-						Format: als.GetFormat(),
-					}
-					accessLogs = append(accessLogs, accessLog)
 				}
 			}
 		} else {
@@ -247,6 +233,26 @@ func convertAccessLogsFromFilterChain(xdsFilterChain *envoy_config_listener_v3.F
 	}
 	return accessLogs
 
+}
+
+// convertFileAccessLog converts an xDS file access log config and rejects
+// paths that could write outside the MOSN log directory. xDS is an untrusted
+// config source, so access_log.path must not be used verbatim as a local path.
+func convertFileAccessLog(accConfig *envoy_config_accesslog_v3.AccessLog) (v2.AccessLog, bool) {
+	als, err := GetAccessLog(accConfig)
+	if err != nil {
+		log.DefaultLogger.Warnf("[convertxds] [accesslog] conversion is fail %s", err)
+		return v2.AccessLog{}, false
+	}
+	path, err := log.ValidateAccessLogPath(als.GetPath())
+	if err != nil {
+		log.DefaultLogger.Warnf("[convertxds] [accesslog] reject unsafe access log path: %s", err)
+		return v2.AccessLog{}, false
+	}
+	return v2.AccessLog{
+		Path:   path,
+		Format: als.GetFormat(),
+	}, true
 }
 
 func convertStreamFilters(pack *filterPack) []v2.Filter {
@@ -894,10 +900,11 @@ func convertTLS(transport interface{}) v2.TLSConfig {
 }
 
 // Types that are assignable to Specifier:
-//      *DataSource_Filename
-//      *DataSource_InlineBytes
-//      *DataSource_InlineString
-//      *DataSource_EnvironmentVariable
+//
+//	*DataSource_Filename
+//	*DataSource_InlineBytes
+//	*DataSource_InlineString
+//	*DataSource_EnvironmentVariable
 func parseDataSource(ds *envoy_config_core_v3.DataSource) string {
 	spec := ds.GetSpecifier()
 	switch spec.(type) {
